@@ -26,6 +26,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class NotificationViewTest {
     private static final String ORG = "test-org";
     private final RequestNotifications notifications = mock(RequestNotifications.class);
+  
+    private final SottoIdentity actor = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
     private MockMvc mvc;
 
     @BeforeEach
@@ -39,9 +41,11 @@ class NotificationViewTest {
         views.setTemplateEngine(engine);
         mvc = MockMvcBuilders.standaloneSetup(new NotificationController(notifications))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
-                .setViewResolvers(views)
-                .build();
+                .setViewResolvers(views).build();
         views.setApplicationContext(mvc.getDispatcherServlet().getWebApplicationContext());
+
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(actor, null, List.of()));
     }
 
     @AfterEach
@@ -93,5 +97,50 @@ class NotificationViewTest {
         return mvc.perform(get("/orgs/" + ORG + "/notifications"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
+    }
+  
+  @Test
+    void browserTitleIdentifiesTheOrganisation() throws Exception {
+        for (var org : List.of("team-alpha", "team-beta")) {
+            when(notifications.inbox(actor, org, 1))
+                    .thenReturn(new RequestNotifications.Inbox(false, List.of(), false, null));
+
+            var html = mvc.perform(get("/orgs/" + org + "/notifications"))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+
+            assertThat(html).contains(
+                    "<title>Notifications · " + org + " · Sotto Access</title>");
+        }
+    }
+
+    @Test
+    void unavailableInboxStillShowsTheOrganisationInTheBrowserTitle() throws Exception {
+        when(notifications.inbox(actor, "team-alpha", 1))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException(
+                        "fixture database failure"));
+
+        var html = mvc.perform(get("/orgs/team-alpha/notifications"))
+                .andExpect(status().isServiceUnavailable())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains(
+                "<title>Notifications · team-alpha · Sotto Access</title>",
+                "Notifications are temporarily unavailable.");
+    }
+
+    @Test
+    void deniedInboxStillShowsTheOrganisationInTheBrowserTitle() throws Exception {
+        when(notifications.inbox(actor, "team-beta", 1))
+                .thenThrow(new org.springframework.security.access.AccessDeniedException(
+                        "fixture access denied"));
+
+        var html = mvc.perform(get("/orgs/team-beta/notifications"))
+                .andExpect(status().isForbidden())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains(
+                "<title>Notifications · team-beta · Sotto Access</title>",
+                "You do not have permission to view these notifications.");
     }
 }

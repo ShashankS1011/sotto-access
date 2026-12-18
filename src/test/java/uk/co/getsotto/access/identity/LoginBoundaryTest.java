@@ -32,6 +32,29 @@ class LoginBoundaryTest {
         assertThat(LoginBoundary.allowed("/orgs/test-org/my-requests/other")).isFalse();
     }
 
+    @Test
+    void signInKeepsOnlyAValidUnambiguousReviewerGroup() throws Exception {
+        String path = "/orgs/team/reviewer-groups";
+        String group = "12345678-1234-1234-1234-123456789abc";
+        var request = new MockHttpServletRequest("GET", path);
+        request.addParameter("groupId", group);
+        var response = new MockHttpServletResponse();
+
+        LoginBoundary.startSignIn(request, response);
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + path + "?groupId=" + group);
+
+        for (String[] values : List.of(new String[] {group, group}, new String[] {"../other"})) {
+            var invalid = new MockHttpServletRequest("GET", path);
+            invalid.addParameter("groupId", values);
+            var rejected = new MockHttpServletResponse();
+            LoginBoundary.startSignIn(invalid, rejected);
+            assertThat(rejected.getStatus()).isEqualTo(400);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {ENVIRONMENT + "/renewals", QUEUE + "/renewals", "/renewals/12345678-1234-1234-1234-123456789abc"})
     void signInReturnsToRenewalPages(String path) throws Exception {
@@ -48,29 +71,42 @@ class LoginBoundaryTest {
         assertThat(LoginBoundary.allowed(path + "/actions")).isFalse();
     }
 
-    @Test
-    void signInCarriesTheAwaitingGrantPageOnRequestHistoryOnly() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"awaitingGrantPage", "openPage", "completedPage"})
+    void signInCarriesTheListPageOnRequestHistoryOnly(String listPage) throws Exception {
         var request = new MockHttpServletRequest("GET", REQUEST);
-        request.addParameter("awaitingGrantPage", "2");
+        request.addParameter(listPage, "2");
         request.addParameter("q", "staging");
         var response = new MockHttpServletResponse();
         LoginBoundary.startSignIn(request, response);
         assertThat(response.getStatus()).isEqualTo(302);
         assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
-                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + REQUEST + "?awaitingGrantPage=2");
-        assertThat(LoginBoundary.allowed(CATALOGUE + "?awaitingGrantPage=2")).isFalse();
-        assertThat(LoginBoundary.allowed(REQUEST + "?awaitingGrantPage=2&q=staging")).isFalse();
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + REQUEST + "?" + listPage + "=2");
+        assertThat(LoginBoundary.allowed(REQUEST + "?" + listPage + "=2")).isTrue();
+        assertThat(LoginBoundary.allowed(CATALOGUE + "?" + listPage + "=2")).isFalse();
+        assertThat(LoginBoundary.allowed(REQUEST + "?" + listPage + "=2&q=staging")).isFalse();
     }
 
-    @Test
-    void signInRefusesInvalidOrAmbiguousAwaitingGrantPages() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"awaitingGrantPage", "openPage", "completedPage"})
+    void signInRefusesInvalidOrAmbiguousListPages(String listPage) throws Exception {
         for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"1", "2"})) {
             var request = new MockHttpServletRequest("GET", REQUEST);
-            request.addParameter("awaitingGrantPage", pages);
+            request.addParameter(listPage, pages);
             var response = new MockHttpServletResponse();
             LoginBoundary.startSignIn(request, response);
             assertThat(response.getStatus()).isEqualTo(400);
         }
+    }
+
+    @Test
+    void signInRefusesBothMyRequestsPages() throws Exception {
+        var request = new MockHttpServletRequest("GET", REQUEST);
+        request.addParameter("openPage", "2");
+        request.addParameter("completedPage", "3");
+        var response = new MockHttpServletResponse();
+        LoginBoundary.startSignIn(request, response);
+        assertThat(response.getStatus()).isEqualTo(400);
     }
 
     @ParameterizedTest
